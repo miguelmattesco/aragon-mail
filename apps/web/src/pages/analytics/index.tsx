@@ -6,12 +6,14 @@ import {AudienceTab} from '../../components/analytics/AudienceTab';
 import {DeliverabilityTab} from '../../components/analytics/DeliverabilityTab';
 import {EngagementTab} from '../../components/analytics/EngagementTab';
 import {OverviewTab} from '../../components/analytics/OverviewTab';
+import {RevenueTab} from '../../components/analytics/RevenueTab';
 import {DashboardLayout} from '../../components/DashboardLayout';
 import {PageHeader} from '../../components/PageHeader';
 import {type AnalyticsTab, useAnalyticsFilters} from '../../lib/hooks/useAnalytics';
 
 const TABS: {value: AnalyticsTab; label: string}[] = [
   {value: 'overview', label: 'Overview'},
+  {value: 'revenue', label: 'Revenue'},
   {value: 'deliverability', label: 'Deliverability'},
   {value: 'engagement', label: 'Engagement'},
   {value: 'audience', label: 'Audience'},
@@ -22,12 +24,12 @@ export default function AnalyticsPage() {
   const {bounds} = filters;
 
   const sameYear = bounds.first.year() === bounds.last.year();
-  const period =
+  const dates =
     bounds.days === 1
-      ? `${bounds.last.format('MMMM D, YYYY')}, compared with the day before.`
-      : `${bounds.first.format(sameYear ? 'MMMM D' : 'MMMM D, YYYY')} to ${bounds.last.format('MMMM D, YYYY')}, compared with the ${
-          bounds.days
-        } days before.`;
+      ? bounds.last.format('MMMM D, YYYY')
+      : `${bounds.first.format(sameYear ? 'MMMM D' : 'MMMM D, YYYY')} to ${bounds.last.format('MMMM D, YYYY')}`;
+  const comparison = bounds.days === 1 ? 'the day before' : `the previous ${bounds.days} days`;
+  const period = filters.tab === 'revenue' ? dates : `${dates}, compared with ${comparison}.`;
 
   return (
     <>
@@ -53,6 +55,9 @@ export default function AnalyticsPage() {
 
             <TabsContent value="overview" className="mt-6">
               <OverviewTab filters={filters} />
+            </TabsContent>
+            <TabsContent value="revenue" className="mt-6">
+              <RevenueTab filters={filters} />
             </TabsContent>
             <TabsContent value="deliverability" className="mt-6">
               <DeliverabilityTab filters={filters} />

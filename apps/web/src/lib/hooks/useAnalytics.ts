@@ -7,7 +7,7 @@ import useSWR from 'swr';
 import {useActiveProject} from '../contexts/ActiveProjectProvider';
 import {network} from '../network';
 
-export const ANALYTICS_TABS = ['overview', 'deliverability', 'engagement', 'audience'] as const;
+export const ANALYTICS_TABS = ['overview', 'revenue', 'deliverability', 'engagement', 'audience'] as const;
 export type AnalyticsTab = (typeof ANALYTICS_TABS)[number];
 
 export const RANGE_PRESETS = [
@@ -101,7 +101,7 @@ export function useAnalyticsData<T>(path: string, filters: AnalyticsFilters, par
   const key = activeProject ? [`/analytics/${path}?${filters.query}${params}`, activeProject.id] : null;
 
   return useSWR<T>(key, ([url]: [string, string]) => network.fetch<T>('GET', url), {
-    keepPreviousData: true,
+    keepPreviousData: path !== 'revenue',
     revalidateOnFocus: false,
     refreshInterval: 5 * 60 * 1000,
   });

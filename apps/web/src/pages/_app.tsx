@@ -18,7 +18,6 @@ import {useTrackRecentPages} from '../lib/hooks/useTrackRecentPages';
 import {useUser} from '../lib/hooks/useUser';
 import {network} from '../lib/network';
 import {pendingConnection, rememberConnection} from '../lib/pendingConnection';
-import Script from 'next/script';
 
 // Self-hosted at build time by next/font, so visitors' browsers never contact Google.
 // Exposed as --font-inter on :root rather than a class, so portals (dialogs, toasts)
@@ -126,14 +125,7 @@ export default function WithProviders(props: AppProps) {
           shouldRetryOnError: false,
         }}
       >
-        <DefaultSeo titleTemplate="%s | Plunk" defaultTitle="Plunk | Email Platform Dashboard" />
-
-        <Script
-          defer
-          src="https://analytics.driaug.com/script.js"
-          data-website-id="5880df93-9025-41ae-8e33-7c3da865f764"
-          data-domains="next-app.useplunk.com"
-        />
+        <DefaultSeo titleTemplate="%s | Aragon Mail" defaultTitle="Aragon Mail" />
 
         {/* "user": framer-motion drops transform animations (keeps opacity) when the OS asks for reduced motion. */}
         <MotionConfig reducedMotion="user">

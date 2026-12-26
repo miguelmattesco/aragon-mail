@@ -1,0 +1,12 @@
+FROM node:24.24.0-bookworm-slim AS build
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g pnpm@10.33.3
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
+COPY packages/ packages/
+COPY apps/api/ apps/api/
+COPY apps/mcp/ apps/mcp/
+COPY deploy/ deploy/
+RUN pnpm install --frozen-lockfile --ignore-scripts && pnpm exec turbo build --filter=api --concurrency=2
+USER node
+ENV NODE_ENV=production
+CMD ["node", "apps/api/dist/app.js"]

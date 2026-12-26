@@ -6,6 +6,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {factories, getPrismaClient} from '../../../../../test/helpers';
 import {processEmailJob} from '../../jobs/email-processor';
 import {Webhooks} from '../../controllers/Webhooks';
+import {ResendProvider} from '../ResendProvider';
 import {sendRaw, verifyDomain} from '../SESService';
 import {buildRawMessage} from '../../utils/mime';
 
@@ -109,6 +110,16 @@ describe('Aragon Mail Resend adapter', () => {
     expect(await prisma.email.findUnique({where: {id: email.id}})).toMatchObject({status: 'SENT', messageId});
     await hook('email.delivered', messageId).expect(204);
     expect(await prisma.email.findUnique({where: {id: email.id}})).toMatchObject({status: 'DELIVERED'});
+  });
+  it('supports a sending-only key and refuses senders from another domain without a network call', async () => {
+    const client = new ResendProvider('test', 'domain-id', 'test', 'example.com');
+    const fetch = vi.fn(async () => Response.json({id: 'scoped'}));
+    vi.stubGlobal('fetch', fetch);
+    await expect(client.send({...msg, from: {email: 'store@other.test'}})).rejects.toThrow('verified');
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(client.send(msg)).resolves.toMatchObject({messageId: 'scoped'});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('https://api.resend.com/emails', expect.anything());
   });
   it('rejects tampered payloads and skips unrelated mail', async () => {
     await hook('email.opened', 'missing', randomUUID(), false).expect(403);

@@ -6,5 +6,6 @@ export const resendProvider = USE_RESEND
       validateEnv('RESEND_API_KEY'),
       validateEnv('RESEND_DOMAIN_ID'),
       validateEnv('RESEND_WEBHOOK_SECRET'),
+      process.env.RESEND_SCOPED_DOMAIN,
     )
   : null;

@@ -17,6 +17,7 @@ export class ResendProvider {
     key: string,
     private readonly domainId: string,
     private readonly webhookSecret: string,
+    private readonly scopedDomain?: string,
   ) {
     this.client = new Resend(key);
   }
@@ -30,6 +31,9 @@ export class ResendProvider {
   }
 
   async status(name: string) {
+    // A sending-only key cannot read /domains. Resend enforces verification and the
+    // domain restriction on every send. The operator verifies DNS before provisioning.
+    if (this.scopedDomain) return name.toLowerCase() === this.scopedDomain.toLowerCase() ? 'Success' : 'Pending';
     const domain = await this.domain();
     return domain.name.toLowerCase() === name.toLowerCase() &&
       domain.status === 'verified' &&
@@ -43,7 +47,7 @@ export class ResendProvider {
     if (sender.length !== 2 || (await this.status(sender[1]!)) !== 'Success') {
       throw new Error('Sender must use the verified Resend domain');
     }
-    const domain = await this.domain();
+    const domain = this.scopedDomain ? null : await this.domain();
     const {data, error} = await this.client.emails.send(
       {
         from: address(message.from),
@@ -64,7 +68,7 @@ export class ResendProvider {
       {idempotencyKey: 'plunk/' + (emailId ?? randomUUID())},
     );
     if (error || !data?.id) throw new Error('Resend send failed: ' + (error?.name ?? 'missing id'));
-    return {messageId: data.id, tracked: Boolean(domain.open_tracking || domain.click_tracking)};
+    return {messageId: data.id, tracked: domain ? Boolean(domain.open_tracking || domain.click_tracking) : process.env.RESEND_TRACKING === 'true'};
   }
 
   verify(payload: Buffer, headers: {timestamp: string; id: string; signature: string}) {

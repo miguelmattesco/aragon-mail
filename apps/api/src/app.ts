@@ -186,6 +186,7 @@ const server = new (class extends Server {
     this.app.get('/health', (req, res) => {
       res.status(200).json({
         status: 'ok',
+        revision: process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 12),
         time: Date.now(),
         environment: NODE_ENV,
         uptime: process.uptime(),

@@ -36,7 +36,7 @@ import {SecurityService} from '../services/SecurityService.js';
 import {getSendingQuota, sendRaw, type SendRawResult} from '../services/SESService.js';
 import {templateVariables} from '../services/templateVariables.js';
 import {ThrottleService} from '../services/ThrottleService.js';
-import {buildRawMessage, type MimeAttachment} from '../utils/mime.js';
+import {buildRawMessage, type MimeAttachment, type RawMessageParams} from '../utils/mime.js';
 
 import {defineJob} from './job.js';
 import {emailQueue} from './queues.js';
@@ -168,6 +168,8 @@ export async function processEmailJob(emailId: string): Promise<void> {
   try {
     accepted = await sendRaw({
       raw: message.raw,
+      message: message.params,
+      emailId,
       source: email.from,
       destination: message.recipient,
       tracking: EmailService.resolveTracking({
@@ -245,6 +247,7 @@ async function admit(email: LoadedEmail): Promise<boolean> {
 }
 
 interface PreparedMessage {
+  params?: RawMessageParams;
   raw: string;
   recipient: string;
   subject: string;
@@ -292,7 +295,7 @@ async function prepare(email: LoadedEmail): Promise<PreparedMessage> {
 
   const {recipient, headers} = resolveRecipient(email.contact.email, email.headers);
 
-  const raw = buildRawMessage({
+  const params: RawMessageParams = {
     // The row keeps the address only; the name falls back to the project's
     from: {name: email.fromName || email.project.name, email: email.from},
     to: {name: email.toName ?? undefined, email: recipient},
@@ -310,9 +313,9 @@ async function prepare(email: LoadedEmail): Promise<PreparedMessage> {
       customHeaders: headers,
     }),
     attachments: email.attachments as MimeAttachment[] | null,
-  });
+  };
 
-  return {raw, recipient, subject: formatted.subject, blocked: false};
+  return {raw: buildRawMessage(params), params, recipient, subject: formatted.subject, blocked: false};
 }
 
 /**

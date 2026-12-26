@@ -3,7 +3,7 @@ import {buildDnsRecordGroups, type DnsRecord} from '@plunk/shared';
 import type {DnsProvider, DnsRecordCheck, DomainDnsResponse} from '@plunk/types';
 import signale from 'signale';
 
-import {AWS_SES_REGION, MAIL_FROM_SUBDOMAIN} from '../app/constants.js';
+import {AWS_SES_REGION, MAIL_FROM_SUBDOMAIN, USE_RESEND} from '../app/constants.js';
 import {redis, wrapRedis} from '../database/redis.js';
 
 import {DomainService} from './DomainService.js';
@@ -187,6 +187,7 @@ export class DomainDnsService {
     verified: boolean;
     dkimTokens: unknown;
   }): Promise<DomainDnsResponse> {
+    if (USE_RESEND) return {provider: null, records: [], isReady: domain.verified, verified: domain.verified};
     const zone = await wrapRedis(Keys.Domain.zone(domain.id), () => findZone(domain.domain));
     const match = DNS_PROVIDERS.find(({nameserver}) => zone.nameservers.some(name => nameserver.test(name)));
     const provider = match ? {name: match.name, url: match.url} : null;

@@ -43,6 +43,7 @@
     "oidc-provider": "9.16.2",
     "otpauth": "^9.6.0",
     "react": "^19.2.3",
+    "resend": "6.51.2",
     "sanitize-html": "^2.18.1",
     "signale": "^1.4.0",
     "stripe": "^20.0.0",

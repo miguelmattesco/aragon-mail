@@ -235,7 +235,7 @@ function DomainRow({
     if (broken) setOpen(true);
   }
 
-  const {groups, mailFromHost} = useDnsRecords(domain, check.tokens);
+  const {groups, mailFromHost, managedInResend} = useDnsRecords(domain, check.tokens);
   const panelId = `domain-panel-${domain.id}`;
 
   return (
@@ -278,7 +278,11 @@ function DomainRow({
       >
         <div className="overflow-hidden">
           <div className="border-t border-neutral-100 px-4 pt-4 pb-4 sm:pl-10">
-            {verified ? (
+            {managedInResend ? (
+              <p className="text-sm text-neutral-600">
+                {verified ? 'Verified by Resend.' : 'Check your domain in Resend.'} Manage DNS records and tracking in Resend.
+              </p>
+            ) : verified ? (
               <VerifiedDetails
                 domain={domain.domain}
                 auth={auth}

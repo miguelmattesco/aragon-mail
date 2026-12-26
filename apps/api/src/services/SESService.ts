@@ -14,27 +14,32 @@ import {
 import {redis} from '../database/redis.js';
 import {buildRawMessage, type RawMessageParams} from '../utils/mime.js';
 
+import {resendProvider} from './resend.js';
 import {Keys} from './keys.js';
 
-export const ses = new SES({
-  apiVersion: '2010-12-01',
-  region: AWS_SES_REGION,
-  credentials: {
-    accessKeyId: AWS_SES_ACCESS_KEY_ID,
-    secretAccessKey: AWS_SES_SECRET_ACCESS_KEY,
-  },
-});
+export const ses = resendProvider
+  ? null
+  : new SES({
+      apiVersion: '2010-12-01',
+      region: AWS_SES_REGION,
+      credentials: {
+        accessKeyId: AWS_SES_ACCESS_KEY_ID,
+        secretAccessKey: AWS_SES_SECRET_ACCESS_KEY,
+      },
+    });
 
 /**
  * AWS STS Client, used only to look up the account the SES credentials belong to
  */
-const sts = new STS({
-  region: AWS_SES_REGION,
-  credentials: {
-    accessKeyId: AWS_SES_ACCESS_KEY_ID,
-    secretAccessKey: AWS_SES_SECRET_ACCESS_KEY,
-  },
-});
+const sts = resendProvider
+  ? null
+  : new STS({
+      region: AWS_SES_REGION,
+      credentials: {
+        accessKeyId: AWS_SES_ACCESS_KEY_ID,
+        secretAccessKey: AWS_SES_SECRET_ACCESS_KEY,
+      },
+    });
 
 let awsAccountId: Promise<string> | undefined;
 
@@ -44,6 +49,7 @@ let awsAccountId: Promise<string> | undefined;
  * lookup is not cached, so the next call tries again.
  */
 export const getAwsAccountId = (): Promise<string> => {
+  if (!sts) throw new Error('AWS integration is disabled');
   awsAccountId ??= sts
     .getCallerIdentity({})
     .then(identity => {
@@ -66,6 +72,8 @@ export const SES_PROJECT_TAG = 'plunk-project';
 export interface SendRawParams {
   /** A message from `buildRawMessage` */
   raw: string;
+  message?: RawMessageParams;
+  emailId?: string;
   /** The sending identity and where bounces go: the address alone, the name is in the From header */
   source: string;
   destination: string;
@@ -85,18 +93,24 @@ export interface SendRawResult {
   tracked: boolean;
 }
 
-/** Hand a built message to SES */
+/** Dispatch through exactly one provider. Never retry a Resend error via SES. */
 export async function sendRaw({
   raw,
+  message,
+  emailId,
   source,
   destination,
   tracking = true,
   projectId,
 }: SendRawParams): Promise<SendRawResult> {
+  if (resendProvider) {
+    if (!message) throw new Error('Resend requires structured message fields');
+    return resendProvider.send(message, emailId);
+  }
   // Without a no-tracking configuration set every email is tracked, whatever was asked for
   const tracked = tracking || !TRACKING_TOGGLE_ENABLED;
 
-  const response = await ses.sendRawEmail({
+  const response = await ses!.sendRawEmail({
     Destinations: [destination],
     ConfigurationSetName: tracked ? SES_CONFIGURATION_SET : SES_CONFIGURATION_SET_NO_TRACKING,
     RawMessage: {Data: new TextEncoder().encode(raw)},
@@ -117,6 +131,7 @@ export async function sendRawEmail(
 ): Promise<{messageId: string}> {
   return sendRaw({
     raw: buildRawMessage(params),
+    message: params,
     source: params.from.email,
     destination: params.to.email,
     tracking: params.tracking,
@@ -142,8 +157,13 @@ async function identityLookupTurn(): Promise<void> {
  * Get verification attributes for multiple domain identities. Waits for its turn at SES.
  */
 export const getIdentities = async (domains: string[]): Promise<{domain: string; status: string}[]> => {
+  if (resendProvider) {
+    const identities = [];
+    for (const domain of domains) identities.push({domain, status: await resendProvider.status(domain)});
+    return identities;
+  }
   await identityLookupTurn();
-  const res = await ses.getIdentityVerificationAttributes({
+  const res = await ses!.getIdentityVerificationAttributes({
     Identities: domains,
   });
 
@@ -157,13 +177,18 @@ export const getIdentities = async (domains: string[]): Promise<{domain: string;
  * Verify a domain and get DKIM tokens for DNS configuration
  */
 export const verifyDomain = async (domain: string): Promise<string[]> => {
-  const DKIM = await ses.verifyDomainDkim({Domain: domain});
+  if (resendProvider) {
+    if ((await resendProvider.status(domain)) !== 'Success')
+      throw new Error('Verify this sending domain in Resend first');
+    return [];
+  }
+  const DKIM = await ses!.verifyDomainDkim({Domain: domain});
 
   // Set custom MAIL FROM domain. The subdomain defaults to `plunk` and can be
   // overridden via the MAIL_FROM_SUBDOMAIN env var — useful when `plunk.<domain>`
   // is already in use for something else (e.g., a CNAME to a CDN), since the
   // MAIL FROM subdomain needs MX + TXT records that conflict with a CNAME.
-  await ses.setIdentityMailFromDomain({
+  await ses!.setIdentityMailFromDomain({
     Identity: domain,
     MailFromDomain: `${MAIL_FROM_SUBDOMAIN}.${domain}`,
   });
@@ -172,7 +197,8 @@ export const verifyDomain = async (domain: string): Promise<string[]> => {
 };
 
 export const getDomainVerificationAttributes = async (domain: string) => {
-  const attributes = await ses.getIdentityDkimAttributes({
+  if (resendProvider) return {domain, tokens: [], status: await resendProvider.status(domain)};
+  const attributes = await ses!.getIdentityDkimAttributes({
     Identities: [domain],
   });
 
@@ -211,10 +237,14 @@ export const getDomainAuthentication = async (
 ): Promise<Map<string, {dkim: string; mailFrom: string | null}>> => {
   const result = new Map<string, {dkim: string; mailFrom: string | null}>();
   if (domains.length === 0) return result;
+  if (resendProvider) {
+    for (const domain of domains) result.set(domain, {dkim: await resendProvider.status(domain), mailFrom: null});
+    return result;
+  }
 
   const [dkim, mailFrom] = await Promise.all([
-    ses.getIdentityDkimAttributes({Identities: domains}),
-    ses.getIdentityMailFromDomainAttributes({Identities: domains}),
+    ses!.getIdentityDkimAttributes({Identities: domains}),
+    ses!.getIdentityMailFromDomainAttributes({Identities: domains}),
   ]);
 
   for (const [domain, attributes] of Object.entries(dkim.DkimAttributes ?? {})) {
@@ -233,14 +263,16 @@ export const getDomainAuthentication = async (
  * Disable bounce/complaint forwarding for a verified domain
  */
 export const disableFeedbackForwarding = async (domain: string): Promise<void> => {
-  await ses.setIdentityFeedbackForwardingEnabled({
+  if (resendProvider) return;
+  await ses!.setIdentityFeedbackForwardingEnabled({
     Identity: domain,
     ForwardingEnabled: false,
   });
 };
 
 export const deleteIdentity = async (domain: string): Promise<void> => {
-  await ses.deleteIdentity({Identity: domain});
+  if (resendProvider) return;
+  await ses!.deleteIdentity({Identity: domain});
 };
 
 /**
@@ -251,6 +283,7 @@ export const deleteIdentity = async (domain: string): Promise<void> => {
  * Never throws: a failed check is logged and the API keeps starting.
  */
 export const verifyConfigurationSets = async (): Promise<void> => {
+  if (resendProvider) return;
   const sets: {envVar: string; name: string}[] = [{envVar: 'SES_CONFIGURATION_SET', name: SES_CONFIGURATION_SET}];
   if (TRACKING_TOGGLE_ENABLED) {
     sets.push({envVar: 'SES_CONFIGURATION_SET_NO_TRACKING', name: SES_CONFIGURATION_SET_NO_TRACKING});
@@ -258,7 +291,7 @@ export const verifyConfigurationSets = async (): Promise<void> => {
 
   for (const {envVar, name} of sets) {
     try {
-      await ses.describeConfigurationSet({ConfigurationSetName: name});
+      await ses!.describeConfigurationSet({ConfigurationSetName: name});
     } catch (error) {
       const errorName = error instanceof Error ? error.name : undefined;
 
@@ -287,7 +320,8 @@ export const getSendingQuota = async (): Promise<{
   sentLast24Hours: number;
 } | null> => {
   try {
-    const quota = await ses.getSendQuota({});
+    if (resendProvider) return null;
+    const quota = await ses!.getSendQuota({});
 
     return {
       maxSendRate: quota.MaxSendRate ?? 14, // Default to sandbox limit if not provided

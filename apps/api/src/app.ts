@@ -82,6 +82,7 @@ const server = new (class extends Server {
     this.app.set('trust proxy', 'loopback, uniquelocal');
 
     // Specify that we need raw json for the webhook
+    this.app.use('/webhooks/resend', raw({type: 'application/json', limit: '1mb'}));
     this.app.use('/webhooks/incoming/stripe', raw({type: 'application/json'}));
 
     // Set the content-type to JSON for any request coming from AWS SNS

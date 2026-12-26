@@ -2,7 +2,7 @@ import {Controller, Delete, Get, Middleware, Post} from '@overnightjs/core';
 import {buildDnsRecordGroups, DomainSchemas, UtilitySchemas} from '@plunk/shared';
 import type {NextFunction, Request, Response} from 'express';
 
-import {AWS_SES_REGION, MAIL_FROM_SUBDOMAIN} from '../app/constants.js';
+import {AWS_SES_REGION, MAIL_FROM_SUBDOMAIN, USE_RESEND} from '../app/constants.js';
 import {HttpException, NotAllowed, NotFound} from '../exceptions/index.js';
 import {requireAuth, requireEmailVerified} from '../middleware/auth.js';
 import {sessionUserId} from '../middleware/authContext.js';
@@ -92,6 +92,7 @@ export class Domains {
     try {
       const newDomain = await DomainService.addDomain(projectId, domain);
 
+      if (USE_RESEND) return res.status(201).json({...newDomain, dnsRecords: []});
       const dnsRecords = buildDnsRecordGroups({
         dkimTokens: (newDomain.dkimTokens ?? []) as string[],
         mailFromSubdomain: MAIL_FROM_SUBDOMAIN,

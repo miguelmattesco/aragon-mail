@@ -84,7 +84,10 @@ export function useDnsRecords(domain: Domain, dkimTokens: string[]) {
   const mailFromSubdomain = config?.aws?.mailFromSubdomain ?? 'plunk';
 
   return {
-    groups: buildDnsRecordGroups({dkimTokens, mailFromSubdomain, sesRegion: config?.aws?.sesRegion}),
+    managedInResend: config?.features.email.provider === 'resend',
+    groups: config?.features.email.provider === 'ses'
+      ? buildDnsRecordGroups({dkimTokens, mailFromSubdomain, sesRegion: config.aws?.sesRegion})
+      : [],
     mailFromHost: `${mailFromSubdomain}.${domain.domain}`,
   };
 }

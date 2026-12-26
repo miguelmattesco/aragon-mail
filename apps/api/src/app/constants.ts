@@ -55,10 +55,13 @@ export const S3_PREFIX = validateEnv('S3_PREFIX', '')
   .replace(/^\/+|\/+$/g, '');
 export const S3_ENABLED = S3_ACCESS_KEY_ID !== '' && S3_ACCESS_KEY_SECRET !== '';
 
-// AWS SES (required for email sending)
-export const AWS_SES_REGION = validateEnv('AWS_SES_REGION');
-export const AWS_SES_ACCESS_KEY_ID = validateEnv('AWS_SES_ACCESS_KEY_ID');
-export const AWS_SES_SECRET_ACCESS_KEY = validateEnv('AWS_SES_SECRET_ACCESS_KEY');
+const provider = validateEnv<string>('EMAIL_PROVIDER', NODE_ENV === 'test' ? 'ses' : 'resend');
+if (provider !== 'ses' && provider !== 'resend') throw new Error('Invalid EMAIL_PROVIDER');
+export const USE_RESEND = provider === 'resend';
+
+export const AWS_SES_REGION = USE_RESEND ? '' : validateEnv('AWS_SES_REGION');
+export const AWS_SES_ACCESS_KEY_ID = USE_RESEND ? '' : validateEnv('AWS_SES_ACCESS_KEY_ID');
+export const AWS_SES_SECRET_ACCESS_KEY = USE_RESEND ? '' : validateEnv('AWS_SES_SECRET_ACCESS_KEY');
 
 // Custom MAIL FROM subdomain used to construct `<subdomain>.<your-domain>`
 // when a domain is added. Defaults to `plunk`. Override when `plunk.<your-domain>`
@@ -71,7 +74,9 @@ export const MAIL_FROM_SUBDOMAIN = validateEnv('MAIL_FROM_SUBDOMAIN', '').trim()
 // Set this to override AWS quota (useful for setting lower limits or testing)
 export const EMAIL_RATE_LIMIT_PER_SECOND = process.env.EMAIL_RATE_LIMIT_PER_SECOND
   ? Number(process.env.EMAIL_RATE_LIMIT_PER_SECOND)
-  : undefined;
+  : USE_RESEND
+    ? 1
+    : undefined;
 
 // Email Worker Concurrency (optional override)
 // If not set, concurrency is derived from the effective rate limit so a higher
@@ -126,7 +131,7 @@ export const STRIPE_METER_EVENT_NAME = validateEnv('STRIPE_METER_EVENT_NAME', 'e
 export const SES_CONFIGURATION_SET = validateEnv('SES_CONFIGURATION_SET', 'plunk-configuration-set');
 // Projects can only turn tracking off when there is a set without it
 export const SES_CONFIGURATION_SET_NO_TRACKING = validateEnv('SES_CONFIGURATION_SET_NO_TRACKING', '');
-export const TRACKING_TOGGLE_ENABLED = SES_CONFIGURATION_SET_NO_TRACKING !== '';
+export const TRACKING_TOGGLE_ENABLED = !USE_RESEND && SES_CONFIGURATION_SET_NO_TRACKING !== '';
 
 // SMTP Server Configuration (optional)
 // SMTP server can run with or without a domain (runs without TLS in dev mode)
@@ -154,8 +159,8 @@ export const NTFY_URL = validateEnv('NTFY_URL', '');
 export const REQUEST_LOGGING_ENABLED = validateEnv<string>('REQUEST_LOGGING', 'true') !== 'false';
 
 // Self-hosting Configuration (optional)
-// When true, new user signups are refused (default: false)
-export const DISABLE_SIGNUPS = process.env.DISABLE_SIGNUPS === 'true';
+// Keep new Resend instances closed to public signups by default.
+export const DISABLE_SIGNUPS = validateEnv<string>('DISABLE_SIGNUPS', USE_RESEND ? 'true' : 'false') === 'true';
 // Controls whether email validation checks are performed on signup (default: false)
 export const VERIFY_EMAIL_ON_SIGNUP = process.env.VERIFY_EMAIL_ON_SIGNUP === 'true';
 // Controls whether the sponsor link is shown in the dashboard navigation (default: true)

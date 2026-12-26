@@ -26,6 +26,7 @@ import {
   TURNSTILE_ENABLED,
   TURNSTILE_SITE_KEY,
   TWO_FACTOR_ENABLED,
+  USE_RESEND,
   WIKI_URI,
 } from '../app/constants.js';
 import {CatchAsync} from '../utils/asyncHandler.js';
@@ -69,6 +70,7 @@ export class Config {
           enabled: TWO_FACTOR_ENABLED,
         },
         email: {
+          provider: USE_RESEND ? 'resend' : 'ses',
           trackingToggleEnabled: TRACKING_TOGGLE_ENABLED,
         },
         mcp: {

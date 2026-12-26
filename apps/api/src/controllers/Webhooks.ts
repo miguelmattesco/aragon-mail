@@ -4,6 +4,11 @@ import signale from 'signale';
 import type Stripe from 'stripe';
 
 import {STRIPE_WEBHOOK_SECRET} from '../app/constants.js';
+import {EmailStatus} from '@plunk/db';
+import {prisma} from '../database/prisma.js';
+import {redis} from '../database/redis.js';
+import {resendProvider} from '../services/resend.js';
+import {normalizeResendEvent} from '../services/ResendProvider.js';
 import {stripe} from '../app/stripe.js';
 import {SesEventService} from '../services/SesEventService.js';
 import {SnsService} from '../services/SnsService.js';
@@ -16,6 +21,47 @@ import {CatchAsync} from '../utils/asyncHandler.js';
  */
 @Controller('webhooks')
 export class Webhooks {
+  @Post('resend')
+  @CatchAsync
+  public async receiveResendWebhook(req: Request, res: Response, _next: NextFunction) {
+    if (!resendProvider) return res.sendStatus(404);
+    const id = req.get('svix-id');
+    const timestamp = req.get('svix-timestamp');
+    const signature = req.get('svix-signature');
+    if (!id || !timestamp || !signature || !Buffer.isBuffer(req.body)) return res.sendStatus(400);
+    let payload;
+    try {
+      payload = resendProvider.verify(req.body, {id, timestamp, signature});
+    } catch {
+      return res.sendStatus(403);
+    }
+    const event = normalizeResendEvent(payload);
+    if (!event) return res.sendStatus(204);
+    const key = 'plunk:resend:event:' + id;
+    if (!(await redis.set(key, 'processing', 'EX', 120, 'NX'))) {
+      return res.sendStatus((await redis.get(key)) === 'done' ? 204 : 503);
+    }
+    let done = false;
+    try {
+      // A webhook can arrive before the sending worker has saved the message id.
+      if (event.eventType === 'Failed') {
+        const email = await prisma.email.findUnique({where: {messageId: event.mail.messageId}, select: {id: true}});
+        if (!email) return res.sendStatus(503);
+        await prisma.email.updateMany({
+          where: {id: email.id, status: EmailStatus.SENT},
+          data: {status: EmailStatus.FAILED, error: 'Resend reported a delivery failure'},
+        });
+      } else if ((await SesEventService.applyEvent(event)) !== 'applied') {
+        return res.sendStatus(503);
+      }
+      await redis.set(key, 'done', 'EX', 7 * 86400);
+      done = true;
+      return res.sendStatus(204);
+    } finally {
+      if (!done) await redis.del(key);
+    }
+  }
+
   /**
    * Receive SNS webhook notifications from AWS SES
    * Handles outbound email events: delivery, open, click, bounce, complaint
@@ -24,6 +70,7 @@ export class Webhooks {
   @Post('sns')
   @CatchAsync
   public async receiveSNSWebhook(req: Request, res: Response, _next: NextFunction) {
+    if (resendProvider) return res.sendStatus(404);
     if (!(await SnsService.verifySignature(req.body as Record<string, string>))) {
       // Error level, not warn: this is indistinguishable from a working install right up
       // until someone notices that no engagement has been recorded for days. Every event

@@ -74,9 +74,13 @@ function AddedDomain({
   refresh: () => Promise<unknown>;
 }) {
   const check = useDomainCheck(domain, refresh);
-  const {groups, mailFromHost} = useDnsRecords(domain, check.tokens);
+  const {groups, mailFromHost, managedInResend} = useDnsRecords(domain, check.tokens);
   const provider = check.dns?.provider;
   const [deleting, setDeleting] = useState<Domain | null>(null);
+
+  if (managedInResend && !check.verified) {
+    return <p role="status">Check the sending domain in Resend, then refresh this page.</p>;
+  }
 
   if (check.verified) {
     return (

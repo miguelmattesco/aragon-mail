@@ -12,7 +12,7 @@ import type {
   DomainVerificationStatus,
 } from '@plunk/types';
 import type {ApiKeyDomainRestriction} from '../middleware/authContext.js';
-import {DASHBOARD_URI, LANDING_URI} from '../app/constants.js';
+import {USE_RESEND, DASHBOARD_URI, LANDING_URI} from '../app/constants.js';
 import {prisma} from '../database/prisma.js';
 import {redis, TEN_MINUTES_IN_SECONDS, wrapRedis} from '../database/redis.js';
 import {ErrorCode, HttpException, NotFound} from '../exceptions/index.js';
@@ -143,7 +143,7 @@ export class DomainService {
       data: {
         projectId,
         domain,
-        verified: false,
+        verified: USE_RESEND, // verifyDomain already checked the configured Resend identity
         dkimTokens,
       },
       include: {

@@ -4,6 +4,7 @@ import {buyerHash, shopifyRead} from './ShopifySync.js';
 import {WorkflowTriggerService} from './WorkflowTriggerService.js';
 
 const hour = 3600000;
+const BLOCKED_MARKETING_STATES = new Set(['UNSUBSCRIBED', 'REDACTED', 'INVALID']);
 const doc = `query Recovery($filter:String!,$after:String){
   abandonedCheckouts(first:25,query:$filter,sortKey:CREATED_AT,reverse:true,after:$after){
     pageInfo{hasNextPage endCursor}
@@ -56,7 +57,12 @@ export async function* openCheckouts(from: Date, to: Date) {
 
 export function eligible(c: z.infer<typeof checkout>, since: Date) {
   const address = c.customer?.defaultEmailAddress;
-  if (!address || address.marketingState !== 'SUBSCRIBED' || !/^de(?:[-_](DE|AT|CH))?$/i.test(c.customer?.locale ?? ''))
+  const marketingState = address?.marketingState?.trim().toUpperCase();
+  if (
+    !address ||
+    (marketingState && BLOCKED_MARKETING_STATES.has(marketingState)) ||
+    !/^de(?:[-_](DE|AT|CH))?$/i.test(c.customer?.locale ?? '')
+  )
     return null;
   if (c.completedAt || c.createdAt <= since || (c.customer?.lastOrder && c.customer.lastOrder.createdAt >= c.createdAt))
     return null;

@@ -105,7 +105,19 @@ describe('Shopify recovery', () => {
     expect(await recoverCheckouts()).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it('ignores historical carts, non-subscribers, unrelated products, unsafe destinations and other languages', async () => {
+  it('recovers non-subscribed and null marketing-state checkouts just like Shopify all-customers mode', async () => {
+    const {checkout, send} = await setup();
+    checkout.customer.defaultEmailAddress = {emailAddress: email, marketingState: 'NOT_SUBSCRIBED'};
+    expect(await recoverCheckouts()).toBe(1);
+    const run = await db.workflowExecution.findFirstOrThrow();
+    await WorkflowExecutionService.processStepExecution(run.id, send.id);
+    const mail = await db.email.findFirstOrThrow();
+    checkout.customer.defaultEmailAddress = {emailAddress: email, marketingState: null as unknown as string};
+    await processEmailJob(mail.id);
+    expect(sendRaw).toHaveBeenCalledOnce();
+    expect(vi.mocked(sendRaw).mock.calls[0]![0].message!.html).toContain('/store-link/');
+  });
+  it('ignores historical carts, explicit opt-outs, unrelated products, unsafe destinations and other languages', async () => {
     const {checkout} = await setup();
     const original = structuredClone(checkout);
     for (const change of [
@@ -113,7 +125,9 @@ describe('Shopify recovery', () => {
       {abandonedCheckoutUrl: 'https://other.test/checkouts/ac/a/recover'},
       {customer: {...checkout.customer, locale: 'en-GB'}},
       {completedAt: new Date().toISOString()},
-      {customer: {...checkout.customer, defaultEmailAddress: {emailAddress: email, marketingState: 'NOT_SUBSCRIBED'}}},
+      {customer: {...checkout.customer, defaultEmailAddress: {emailAddress: email, marketingState: 'UNSUBSCRIBED'}}},
+      {customer: {...checkout.customer, defaultEmailAddress: {emailAddress: email, marketingState: 'REDACTED'}}},
+      {customer: {...checkout.customer, defaultEmailAddress: {emailAddress: email, marketingState: 'INVALID'}}},
       {lineItems: {...checkout.lineItems, nodes: [{product: {id: 'another'}}]}},
     ]) {
       Object.assign(checkout, original, change);

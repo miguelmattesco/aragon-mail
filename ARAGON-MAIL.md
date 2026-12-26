@@ -14,10 +14,20 @@ Este fork usa um domínio de envio previamente verificado na Resend por instala�
 
 Use bancos locais descartáveis para os testes. O comando pnpm exec vitest run ResendProvider.test usa a API simulada do provedor com PostgreSQL e Redis reais. O teste cobre a fila, o ID retornado pelo provedor, a assinatura e a repetição de webhooks, entrega, abertura, clique, devoluções e reclamações. Os testes de campanha sem registro de email recebem a tag preview e ficam fora das métricas.
 
-Antes de ativar automações, confirme a entrega em caixa controlada, o link de descadastro e a correlação de eventos com a conta real. A conexão com pedidos da Shopify e a atribuição de receita não fazem parte deste adaptador.
+Antes de ativar automações, confirme a entrega em caixa controlada, o link de descadastro e a correlação de eventos com a conta real.
 
 ## Produção na Railway e Vercel
 
 Use Dockerfile.railway para API e worker. A API executa as migrações e deploy/bootstrap.mjs antes da inicialização. OWNER_EMAIL e OWNER_PASSWORD_HASH são usados apenas no banco vazio. Nenhuma senha em texto puro vai para o servidor. Mantenha DISABLE_SIGNUPS=true. A UI usa o caminho /api/plunk no mesmo domínio do painel e ARAGON_API_ORIGIN aponta para o serviço HTTPS da API. O webhook chega diretamente à API.
 
 Para usar uma chave de envio restrita ao domínio, confirme os registros no painel da Resend antes de configurar RESEND_SCOPED_DOMAIN. O nome deve ser exatamente o domínio autorizado na chave. Esse modo dispensa acesso de administrador ao provedor. Acompanhe a verificação do DNS na Resend, pois a chave de envio não pode consultá-la. RESEND_TRACKING deve refletir a configuração efetiva do domínio.
+
+## Shopify e receita em euros
+
+Aplique a migração do banco antes de iniciar o worker. Configure SHOPIFY_PROJECT_ID e SHOPIFY_LINK_HOSTS (hosts HTTPS exatos separados por vírgulas) na API e no worker. Configure apenas no worker SHOPIFY_SHOP (domínio myshopify.com), SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET e SHOPIFY_MATCH_SECRET (segredo aleatório estável, exclusivo para comparar o destinatário com o comprador). A integração usa a concessão client credentials de um app da loja com leitura de pedidos. Não envie essas variáveis ao painel.
+
+O worker lê os pedidos da Admin API ao iniciar e a cada cinco minutos. A carga inicial e a reconciliação diária cobrem até 60 dias. As demais consultas repetem os últimos 15 minutos do intervalo anterior. O saldo de cada pedido é substituído pelo valor acumulado na Shopify. Estornos de pedidos fora do alcance da API exigem reconciliação separada. O contador de abandonos é uma fotografia dos checkouts abertos e ainda não recuperados. Não há importação de assinantes.
+
+Em Analytics → Revenue, a receita considera pagamentos de pedidos pagos ou reembolsados em EUR, menos os reembolsos, na data de criação do pedido. Exclui testes e cancelamentos. A atribuição usa o último clique elegível do mesmo endereço normalizado nas 168 horas anteriores ao pedido, antes de filtrar por origem. Só links de marketing com tracking permitido e destino autorizado passam pelo redirecionador. Os registros de links e cliques dependem do histórico de mensagens. Excluir a mensagem remove esses registros. Scanners que simulam navegação podem gerar cliques. Atribuição não mede vendas incrementais.
+
+A rota autenticada GET /analytics/revenue usa as mesmas permissões e os mesmos filtros da aba Analytics. Os valores monetários da resposta estão em centavos. Uma sincronização com mais de 15 minutos aparece como atrasada. Para validar localmente, execute pnpm exec vitest run Shopify.test com PostgreSQL e Redis de teste.

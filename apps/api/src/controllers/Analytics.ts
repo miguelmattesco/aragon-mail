@@ -6,6 +6,7 @@ import {type FieldError, ValidationError} from '../exceptions/index.js';
 import {requireAuth, requireEmailVerified} from '../middleware/auth.js';
 import {requirePermission} from '../middleware/permissions.js';
 import {type AnalyticsQuery, AnalyticsService} from '../services/AnalyticsService.js';
+import {shopifyRevenue} from '../services/ShopifyRevenue.js';
 import {CatchAsync} from '../utils/asyncHandler.js';
 
 const STREAMS: AnalyticsStream[] = ['ALL', 'TRANSACTIONAL', 'CAMPAIGN', 'WORKFLOW'];
@@ -76,6 +77,13 @@ function isValidTimezone(tz: string): boolean {
 
 @Controller('analytics')
 export class Analytics {
+  @Get('revenue')
+  @Middleware([requireAuth, requirePermission('analytics', 'read'), requireEmailVerified])
+  @CatchAsync
+  public async getRevenue(req: Request, res: Response) {
+    return res.status(200).json(await shopifyRevenue(parseQuery(req, res)));
+  }
+
   /**
    * GET /analytics/overview
    * Headline metrics for the period and the period before it, plus a per-stream breakdown

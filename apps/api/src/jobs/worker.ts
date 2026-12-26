@@ -27,10 +27,12 @@ import {meterJob} from './meter-processor.js';
 import {scheduledEmailSweepJob} from './scheduled-email-sweep-processor.js';
 import {scheduledCampaignJob} from './scheduled-processor.js';
 import {segmentCountJob} from './segment-count-processor.js';
+import {shopifyJob} from './shopify.js';
 import {snoozeSweepJob} from './snooze-sweep-processor.js';
 import {workflowJob} from './workflow-processor-queue.js';
 
 const jobs: AnyJobDefinition[] = [
+  ...(process.env.SHOPIFY_PROJECT_ID ? [shopifyJob] : []),
   emailJob,
   campaignJob,
   campaignCancelCleanupJob,
@@ -70,6 +72,10 @@ async function start() {
     } catch (error) {
       signale.error(`[WORKER] Failed to schedule ${job.queue.name}:`, error);
     }
+  }
+
+  if (process.env.SHOPIFY_PROJECT_ID) {
+    await shopifyJob.queue.add('initial-sync', {}, {jobId: 'initial-sync', removeOnComplete: true, removeOnFail: true});
   }
 
   // Not awaited: index builds can take a long time and must not hold up job processing

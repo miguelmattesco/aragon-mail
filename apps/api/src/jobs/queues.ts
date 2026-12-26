@@ -154,3 +154,5 @@ export const contactFieldsQueue = defineQueue<ContactFieldsJobData>('contact-fie
   keepCompleted: true,
   keepFailed: true,
 });
+
+export const shopifyQueue = defineQueue<ScheduledJobData>('shopify-orders', SWEEP);

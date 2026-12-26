@@ -15,11 +15,7 @@ import {isMailboxSimulatorAddress} from '@plunk/shared';
 import signale from 'signale';
 
 import type {SendEmailJobData} from './jobData.js';
-import {
-  EMAIL_RATE_LIMIT_PER_SECOND,
-  EMAIL_WORKER_CONCURRENCY,
-  EMAIL_WORKER_MAX_CONCURRENCY,
-} from '../app/constants.js';
+import {EMAIL_RATE_LIMIT_PER_SECOND, EMAIL_WORKER_CONCURRENCY, EMAIL_WORKER_MAX_CONCURRENCY} from '../app/constants.js';
 import {prisma} from '../database/prisma.js';
 import {emailUnits} from '../services/BillingLimitService.js';
 import {CampaignService} from '../services/CampaignService.js';
@@ -33,6 +29,7 @@ import {EmailService, resolveRecipient} from '../services/EmailService.js';
 import {EventService} from '../services/EventService.js';
 import {MeterService} from '../services/MeterService.js';
 import {SecurityService} from '../services/SecurityService.js';
+import {tagShopLinks} from '../services/ShopifyLinks.js';
 import {getSendingQuota, sendRaw, type SendRawResult} from '../services/SESService.js';
 import {templateVariables} from '../services/templateVariables.js';
 import {ThrottleService} from '../services/ThrottleService.js';
@@ -295,12 +292,19 @@ async function prepare(email: LoadedEmail): Promise<PreparedMessage> {
 
   const {recipient, headers} = resolveRecipient(email.contact.email, email.headers);
 
+  const shouldTag =
+    emailClass === 'marketing' &&
+    EmailService.resolveTracking({
+      trackingMode: email.project.tracking,
+      emailOverride: email.trackingOverride,
+      source: email.campaign ?? email.template,
+    });
   const params: RawMessageParams = {
     // The row keeps the address only; the name falls back to the project's
     from: {name: email.fromName || email.project.name, email: email.from},
     to: {name: email.toName ?? undefined, email: recipient},
     subject: formatted.subject,
-    html,
+    html: shouldTag ? await tagShopLinks(html, email.projectId, email.id, recipient) : html,
     reply: email.replyTo || undefined,
     // Standards-based defaults for the email class, overridden by the caller's own headers
     headers: buildEmailHeaders({

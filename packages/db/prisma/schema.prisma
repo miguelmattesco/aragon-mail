@@ -137,6 +137,8 @@ model Project {
   emails      Email[]
   events      Event[]
   domains     Domain[]
+  shopifyOrders ShopifyOrder[]
+  shopifySync ShopifySync?
   apiRequests ApiRequest[]
   apiKeys     ApiKey[]
 
@@ -731,6 +733,8 @@ model Email {
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   projectId String
 
+  shopifyLinks ShopifyLink[]
+  shopifyClicks ShopifyClick[]
   events Event[]
 
   // Timestamps
@@ -1170,4 +1174,54 @@ enum EmailStatus {
   BOUNCED // Bounced (hard or soft)
   COMPLAINED // Marked as spam
   FAILED // Failed to send
+}
+
+/// Last complete Shopify scan. A failed page must not advance the cursor.
+model ShopifySync {
+  projectId String @id
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  shop String
+  syncedAt DateTime
+  reconciledAt DateTime
+  openCheckouts Int
+  @@map("shopify_sync")
+}
+
+/// Latest state, not a ledger of notifications. All money in EUR cents.
+model ShopifyOrder {
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  orderId String
+  buyerHash String?
+  placedAt DateTime
+  modifiedAt DateTime
+  paid Boolean
+  cancelled Boolean
+  receivedCents BigInt
+  refundedCents BigInt
+  @@id([projectId, orderId])
+  @@index([projectId, placedAt])
+  @@map("shopify_orders")
+}
+
+/// Opaque store links. The destination is never taken from the redirect request.
+model ShopifyLink {
+  id String @id @default(uuid())
+  emailId String
+  email Email @relation(fields: [emailId], references: [id], onDelete: Cascade)
+  buyerHash String
+  destination String
+  @@index([emailId])
+  @@map("shopify_links")
+}
+
+model ShopifyClick {
+  id String @id @default(uuid())
+  projectId String
+  emailId String
+  email Email @relation(fields: [emailId], references: [id], onDelete: Cascade)
+  buyerHash String
+  clickedAt DateTime @default(now())
+  @@index([projectId, buyerHash, clickedAt])
+  @@map("shopify_clicks")
 }

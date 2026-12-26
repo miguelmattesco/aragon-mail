@@ -63,6 +63,7 @@ import {
 } from './exceptions/index.js';
 import * as S3Service from './services/S3Service.js';
 import {verifyConfigurationSets} from './services/SESService.js';
+import {followStoreLink} from './services/ShopifyLinks.js';
 import {serveMcp} from './mcp/index.js';
 import {requestIdMiddleware} from './middleware/requestId.js';
 import {databaseRequestLogger} from './middleware/requestLogger.js';
@@ -93,6 +94,10 @@ const server = new (class extends Server {
       next();
     });
 
+    // Avoid logging opaque checkout links.
+    this.app.get('/store-link/:id', (req, res, next) => {
+      void followStoreLink(req, res).catch(next);
+    });
     this.app.use(serveMcp());
 
     this.app.use(json({limit: Math.max(MIN_BODY_LIMIT, maxMessageBytes())}));

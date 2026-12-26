@@ -117,6 +117,16 @@ export class WorkflowExecutionService {
       return;
     }
 
+    // Only the store recovery sequence must stop at its next step when switched off.
+    if (initialExecution.workflowId === process.env.SHOPIFY_RECOVERY_WORKFLOW_ID &&
+      (!initialExecution.workflow.enabled || !initialExecution.contact.subscribed || initialExecution.contact.snoozedUntil)) {
+      await prisma.workflowExecution.updateMany({
+        where: {id: executionId, status: {in: ['RUNNING', 'WAITING']}},
+        data: {status: WorkflowExecutionStatus.CANCELLED, completedAt: new Date(), exitReason: 'Recovery disabled or unsubscribed'},
+      });
+      return;
+    }
+
     // Note: We allow running executions to complete even if workflow is disabled
     // This prevents disruption to contacts who are already in the workflow
     // Only NEW executions are prevented when workflow is disabled (see startExecution in WorkflowService)

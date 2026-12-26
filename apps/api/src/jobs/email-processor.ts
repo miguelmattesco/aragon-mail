@@ -29,6 +29,7 @@ import {EmailService, resolveRecipient} from '../services/EmailService.js';
 import {EventService} from '../services/EventService.js';
 import {MeterService} from '../services/MeterService.js';
 import {SecurityService} from '../services/SecurityService.js';
+import {allowRecoverySend} from '../services/ShopifyRecovery.js';
 import {tagShopLinks} from '../services/ShopifyLinks.js';
 import {getSendingQuota, sendRaw, type SendRawResult} from '../services/SESService.js';
 import {templateVariables} from '../services/templateVariables.js';
@@ -148,6 +149,21 @@ export async function processEmailJob(emailId: string): Promise<void> {
       `[EMAIL-PROCESSOR] Email ${emailId} blocked; project ${email.projectId} disabled for a policy violation`,
     );
     await failEmail(email, POLICY_BLOCK_MESSAGE);
+    return;
+  }
+
+  if (
+    email.workflowExecutionId &&
+    !(await allowRecoverySend(email.workflowExecutionId, email.projectId, message.recipient, email.body))
+  ) {
+    await prisma.email.updateMany({
+      where: {id: emailId, status: EmailStatus.PENDING},
+      data: {status: EmailStatus.CANCELLED, error: 'Checkout no longer eligible'},
+    });
+    await prisma.workflowExecution.updateMany({
+      where: {id: email.workflowExecutionId, status: {in: ['RUNNING', 'WAITING']}},
+      data: {status: 'CANCELLED', completedAt: new Date(), exitReason: 'Checkout no longer eligible'},
+    });
     return;
   }
 

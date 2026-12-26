@@ -52,7 +52,11 @@ function cents(m: z.infer<typeof money>) {
 }
 
 let cached: {shop: string; token: string; expires: number} | undefined;
-async function requestPage(shop: string, filter: string, after: string | null): Promise<z.infer<typeof pageSchema>> {
+export async function shopifyRead(
+  shop: string,
+  document: string,
+  variables: Record<string, unknown>,
+): Promise<unknown> {
   const {SHOPIFY_CLIENT_ID: client_id, SHOPIFY_CLIENT_SECRET: client_secret} = process.env;
   if (!client_id || !client_secret || !/^[a-z0-9-]+\.myshopify\.com$/.test(shop))
     throw new Error('Invalid Shopify configuration');
@@ -73,14 +77,19 @@ async function requestPage(shop: string, filter: string, after: string | null): 
     redirect: 'error',
     signal: AbortSignal.timeout(20000),
     headers: {'X-Shopify-Access-Token': cached.token, 'Content-Type': 'application/json'},
-    body: JSON.stringify({query, variables: {filter, after}}),
+    body: JSON.stringify({query: document, variables}),
   });
   if (response.status === 401) cached = undefined;
   if (!response.ok) throw new Error('Shopify read HTTP ' + response.status);
   const payload = (await response.json()) as {errors?: unknown[]; data?: unknown};
-  const page = pageSchema.safeParse(payload.data);
+  if (payload.errors?.length) throw new Error('Shopify returned invalid or incomplete order data');
+  return payload.data;
+}
+
+async function requestPage(shop: string, filter: string, after: string | null): Promise<z.infer<typeof pageSchema>> {
+  const page = pageSchema.safeParse(await shopifyRead(shop, query, {filter, after}));
   // Do not log raw customer payloads, including on validation errors.
-  if (payload.errors?.length || !page.success || page.data.shop.myshopifyDomain !== shop)
+  if (!page.success || page.data.shop.myshopifyDomain !== shop)
     throw new Error('Shopify returned invalid or incomplete order data');
   return page.data;
 }

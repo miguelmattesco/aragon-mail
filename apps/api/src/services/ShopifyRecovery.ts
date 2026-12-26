@@ -5,30 +5,43 @@ import {WorkflowTriggerService} from './WorkflowTriggerService.js';
 
 const hour = 3600000;
 const BLOCKED_MARKETING_STATES = new Set(['UNSUBSCRIBED', 'REDACTED', 'INVALID']);
+const FREE_SHIPPING_CODE = 'VERSANDFREI';
 const doc = `query Recovery($filter:String!,$after:String){
   abandonedCheckouts(first:25,query:$filter,sortKey:CREATED_AT,reverse:true,after:$after){
     pageInfo{hasNextPage endCursor}
     nodes{id createdAt completedAt abandonedCheckoutUrl
-      customer{locale lastOrder{createdAt} defaultEmailAddress{emailAddress marketingState}}
-      lineItems(first:1){pageInfo{hasNextPage} nodes{product{id}}}
+      subtotalPriceSet{shopMoney{amount currencyCode}}
+      totalPriceSet{shopMoney{amount currencyCode}}
+      customer{firstName locale lastOrder{createdAt} defaultEmailAddress{emailAddress marketingState}}
+      lineItems(first:10){nodes{title quantity variantTitle product{id}}}
     }
   }
 }`;
+const money = z.object({amount: z.string(), currencyCode: z.string()});
 const checkout = z.object({
   id: z.string(),
   createdAt: z.coerce.date(),
   completedAt: z.string().nullable(),
   abandonedCheckoutUrl: z.string().nullable(),
+  subtotalPriceSet: z.object({shopMoney: money}).nullable().optional(),
+  totalPriceSet: z.object({shopMoney: money}).nullable().optional(),
   customer: z
     .object({
+      firstName: z.string().nullable().optional(),
       locale: z.string().nullable(),
       lastOrder: z.object({createdAt: z.coerce.date()}).nullable(),
       defaultEmailAddress: z.object({emailAddress: z.string(), marketingState: z.string().nullable()}).nullable(),
     })
     .nullable(),
   lineItems: z.object({
-    pageInfo: z.object({hasNextPage: z.boolean()}),
-    nodes: z.array(z.object({product: z.object({id: z.string()}).nullable()})),
+    nodes: z.array(
+      z.object({
+        title: z.string().nullable().optional(),
+        quantity: z.number().int().positive().optional(),
+        variantTitle: z.string().nullable().optional(),
+        product: z.object({id: z.string()}).nullable(),
+      }),
+    ),
   }),
 });
 const result = z.object({
@@ -37,6 +50,24 @@ const result = z.object({
     pageInfo: z.object({hasNextPage: z.boolean(), endCursor: z.string().nullable()}),
   }),
 });
+
+function cleanFirstName(raw: string | null | undefined) {
+  const cleaned = (raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!cleaned || cleaned.length > 40 || /[<>@{}[\]"]/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function formatEur(set: {shopMoney: {amount: string; currencyCode: string}} | null | undefined) {
+  if (!set?.shopMoney) return '';
+  const value = Number(set.shopMoney.amount);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const formatted = value.toFixed(2).replace('.', ',');
+  return set.shopMoney.currencyCode === 'EUR' ? `${formatted} €` : `${formatted} ${set.shopMoney.currencyCode}`;
+}
+
+export function buildFreeShippingUrl(url: string) {
+  return `${url}${url.includes('?') ? '&' : '?'}discount=${FREE_SHIPPING_CODE}`;
+}
 
 // Shopify can mark recovery mail as sent even if a checkout remains open.
 export async function* openCheckouts(from: Date, to: Date) {
@@ -66,12 +97,11 @@ export function eligible(c: z.infer<typeof checkout>, since: Date) {
     return null;
   if (c.completedAt || c.createdAt <= since || (c.customer?.lastOrder && c.customer.lastOrder.createdAt >= c.createdAt))
     return null;
-  if (
-    !process.env.SHOPIFY_RECOVERY_PRODUCT_ID ||
-    c.lineItems.pageInfo.hasNextPage ||
-    c.lineItems.nodes[0]?.product?.id !== process.env.SHOPIFY_RECOVERY_PRODUCT_ID
-  )
-    return null;
+  const targetProductId = process.env.SHOPIFY_RECOVERY_PRODUCT_ID;
+  const matchedItem = targetProductId
+    ? c.lineItems.nodes.find(item => item.product?.id === targetProductId)
+    : undefined;
+  if (!matchedItem) return null;
   const url = c.abandonedCheckoutUrl;
   if (!url || !URL.canParse(url)) return null;
   const link = new URL(url);
@@ -86,7 +116,30 @@ export function eligible(c: z.infer<typeof checkout>, since: Date) {
   )
     return null;
   const email = address.emailAddress.trim().toLowerCase();
-  return z.string().email().safeParse(email).success ? {email, url} : null;
+  if (!z.string().email().safeParse(email).success) return null;
+  const firstName = cleanFirstName(c.customer?.firstName);
+  const variant = (matchedItem.variantTitle ?? '').trim();
+  const qty = matchedItem.quantity ?? 1;
+  const cartItemLabel = variant
+    ? qty > 1
+      ? `${qty}× ${variant}`
+      : variant
+    : qty > 1
+      ? `${qty}× Magnesium Breeze`
+      : '60 g pro Tiegel';
+  const cartPrice = formatEur(c.subtotalPriceSet ?? c.totalPriceSet);
+  const cartSummary = cartPrice ? `${cartItemLabel} · ${cartPrice}` : cartItemLabel;
+  return {
+    email,
+    url,
+    freeShippingUrl: buildFreeShippingUrl(url),
+    firstName,
+    greeting: firstName ? `Hallo ${firstName},` : 'Guten Tag,',
+    subjectPrefix: firstName ? `${firstName}, ` : '',
+    cartItemLabel,
+    cartPrice,
+    cartSummary,
+  };
 }
 
 async function bought(projectId: string, email: string, placedAt: Date) {
@@ -118,13 +171,23 @@ export async function recoverCheckouts() {
   for await (const c of openCheckouts(from, now)) {
     const selection = eligible(c, from);
     if (!selection || seen.has(selection.email)) continue;
-    const {email, url} = selection;
+    const {
+      email,
+      url,
+      freeShippingUrl,
+      firstName,
+      greeting,
+      subjectPrefix,
+      cartItemLabel,
+      cartPrice,
+      cartSummary,
+    } = selection;
     seen.add(email);
     if (await bought(projectId, email, c.createdAt)) continue;
     // Never re-subscribe a suppressed or snoozed Plunk contact.
     const contact = await prisma.contact.upsert({
       where: {projectId_email: {projectId, email}},
-      create: {projectId, email, subscribed: true, data: {locale: 'de'}},
+      create: {projectId, email, subscribed: true, data: firstName ? {locale: 'de', firstName} : {locale: 'de'}},
       update: {},
     });
     if (!contact.subscribed || contact.snoozedUntil) continue;
@@ -133,6 +196,13 @@ export async function recoverCheckouts() {
       checkoutId: c.id,
       createdAt: c.createdAt.toISOString(),
       recoveryUrl: url,
+      freeShippingUrl,
+      firstName,
+      greeting,
+      subjectPrefix,
+      cartItemLabel,
+      cartPrice,
+      cartSummary,
     });
     await run;
     if (entry.entered) started++;
@@ -174,7 +244,7 @@ export async function allowRecoverySend(executionId: string, projectId: string, 
   const {checkoutId, createdAt, recoveryUrl} = ctx.data;
   const created = new Date(createdAt);
   if (
-    Date.now() - created.getTime() > 60 * hour ||
+    Date.now() - created.getTime() > 96 * hour ||
     !body.replaceAll('&amp;', '&').includes(recoveryUrl) ||
     (await bought(projectId, recipient, created))
   )

@@ -53,12 +53,15 @@ async function setup() {
     createdAt: new Date(now - 600000).toISOString(),
     completedAt: null as string | null,
     abandonedCheckoutUrl: url,
+    subtotalPriceSet: {shopMoney: {amount: '49.99', currencyCode: 'EUR'}},
+    totalPriceSet: {shopMoney: {amount: '59.99', currencyCode: 'EUR'}},
     customer: {
+      firstName: 'Petra' as string | null,
       locale: 'de-CH',
       lastOrder: null as null | {createdAt: string},
       defaultEmailAddress: {emailAddress: email, marketingState: 'SUBSCRIBED'},
     },
-    lineItems: {nodes: [{product: {id: 'breeze'}}], pageInfo: {hasNextPage: false}},
+    lineItems: {nodes: [{title: 'Magnesium Breeze', quantity: 1, variantTitle: '1 Tiegel', product: {id: 'breeze'}}]},
   };
   const fetch = vi.fn(async (href: string) =>
     Response.json(
@@ -105,11 +108,21 @@ describe('Shopify recovery', () => {
     expect(await recoverCheckouts()).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it('recovers non-subscribed and null marketing-state checkouts just like Shopify all-customers mode', async () => {
+  it('recovers non-subscribed, null marketing-state and multi-item checkouts with personalization and free-shipping link', async () => {
     const {checkout, send} = await setup();
     checkout.customer.defaultEmailAddress = {emailAddress: email, marketingState: 'NOT_SUBSCRIBED'};
+    checkout.lineItems.nodes.push({title: 'Addon', quantity: 1, variantTitle: 'Extra', product: {id: 'addon'}});
     expect(await recoverCheckouts()).toBe(1);
     const run = await db.workflowExecution.findFirstOrThrow();
+    expect(run.context).toMatchObject({
+      firstName: 'Petra',
+      greeting: 'Hallo Petra,',
+      subjectPrefix: 'Petra, ',
+      cartItemLabel: '1 Tiegel',
+      cartPrice: '49,99 €',
+      cartSummary: '1 Tiegel · 49,99 €',
+      freeShippingUrl: `${url}&discount=VERSANDFREI`,
+    });
     await WorkflowExecutionService.processStepExecution(run.id, send.id);
     const mail = await db.email.findFirstOrThrow();
     checkout.customer.defaultEmailAddress = {emailAddress: email, marketingState: null as unknown as string};
